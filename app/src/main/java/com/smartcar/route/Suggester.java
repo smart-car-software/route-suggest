@@ -53,6 +53,8 @@ final class Suggester {
     static final double NAME_M = 200;
     /** Two rows this close go to one place: the first is kept. */
     static final double SAME_M = 250;
+    /** Allow for parking on opposite sides of a named venue when an address is missing. */
+    static final double SAME_VENUE_M = 2 * SAME_M;
     static final int MAX_ROWS = 6;
 
     static final long DAY_MS = 24L * 3600_000L;
@@ -199,7 +201,8 @@ final class Suggester {
             // «Место в 2,5 км» is a label, not a name to remember for the place.
             double[] at = point(r.cluster, in.places);
             rows.add(Suggestion.Kind.ROUTINE, clip(label, LABEL_WITH_SUFFIX) + " · " + when,
-                    r.cluster.name == null ? "" : r.cluster.name, at[0], at[1], "");
+                    r.cluster.name == null ? "" : r.cluster.name, at[0], at[1], "",
+                    mostCommon(r.cluster, 2));
         }
 
         if (located && home != null && home.metersTo(in.hereLat, in.hereLon) <= AT_M) {
@@ -224,7 +227,7 @@ final class Suggester {
             String label = c.name != null ? c.name : unnamed(c, in);
             double[] at = point(c, in.places);
             if (rows.add(Suggestion.Kind.FREQUENT, clip(label, LABEL), c.name == null ? "" : c.name,
-                    at[0], at[1], "")) {
+                    at[0], at[1], "", mostCommon(c, 2))) {
                 added++;
             }
         }
@@ -364,7 +367,8 @@ final class Suggester {
             String label = c.name != null ? c.name : unnamed(c, in);
             double[] at = point(c, in.places);
             all.add(new Candidate(Suggestion.Kind.FREQUENT, clip(label, LABEL),
-                    c.name == null ? "" : c.name, at[0], at[1], "", c.trips.size()));
+                    c.name == null ? "" : c.name, at[0], at[1], "", c.trips.size())
+                    .withAddress(mostCommon(c, 2)));
         }
         all.sort((a, b) -> a.visits != b.visits ? Integer.compare(b.visits, a.visits)
                 : a.label.compareToIgnoreCase(b.label));
@@ -428,6 +432,7 @@ final class Suggester {
         final Input in;
         final int max;
         final List<Suggestion> out = new ArrayList<>();
+        final Map<Suggestion, String> addresses = new HashMap<>();
         /** Every event considered, offered or not (the car may be there already). */
         final List<CalEvent> events = new ArrayList<>();
 
@@ -466,7 +471,27 @@ final class Suggester {
                     if (!s.hasGeo() && s.query.equalsIgnoreCase(query)) return false;
                 }
             }
-            out.add(new Suggestion(kind, row, name, lat, lon, query));
+            // Compare full names before clipping and without routine suffixes. A chain can
+            // have several branches, so a shared name alone is insufficient.
+            boolean venue = kind == Suggestion.Kind.FREQUENT || kind == Suggestion.Kind.ROUTINE;
+            String key = venue ? EventFilter.norm(name) : "";
+            if (!key.isEmpty()) {
+                for (Suggestion s : addresses.keySet()) {
+                    if (!key.equals(EventFilter.norm(s.name))) continue;
+                    boolean located = s.hasGeo() && Geo.valid(lat, lon);
+                    if (located && Geo.meters(lat, lon, s.lat, s.lon) > SAME_VENUE_M) continue;
+                    String previous = addresses.get(s);
+                    if (previous != null && !previous.isEmpty()
+                            && address != null && !address.isEmpty()) {
+                        if (bothAddresses(previous, address)) return false;
+                    } else if (located) {
+                        return false;
+                    }
+                }
+            }
+            Suggestion added = new Suggestion(kind, row, name, lat, lon, query);
+            if (!key.isEmpty()) addresses.put(added, address);
+            out.add(added);
             return true;
         }
     }
