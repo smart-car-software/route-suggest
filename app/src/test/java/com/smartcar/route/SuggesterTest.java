@@ -69,6 +69,45 @@ public class SuggesterTest {
         return out;
     }
 
+    private static Suggester.Input gymStops(String secondAddress) {
+        return gymStops(secondAddress, new double[]{GYM[0] + 0.003, GYM[1]});
+    }
+
+    private static Suggester.Input gymStops(String secondAddress, double[] parking) {
+        List<Trip> trips = new ArrayList<>();
+        for (int d = 1; d <= 3; d++) {
+            trips.add(trip(at(11, d, 10, 0), HOME, GYM)
+                    .withLabel("Ice Power fitness", "ул. Зорге, 66", false));
+            trips.add(trip(at(11, d, 12, 0), HOME, parking)
+                    .withLabel("Ice Power fitness", secondAddress, false));
+        }
+        return input(at(11, 10, 18, 0), HOME, trips, Collections.emptyList());
+    }
+
+    @Test
+    public void twoParkingAreasAtOneGymGiveOneDestination() {
+        Suggester.Input in = gymStops("Казань, улица Зорге 66");
+        assertEquals(Collections.singletonList("Ice Power fitness"), rows(Suggester.suggest(in)));
+        assertEquals(rows(Suggester.suggest(in)), rows(Suggester.menu(in)));
+    }
+
+    @Test
+    public void sameNameAtDifferentAddressesKeepsBothDestinations() {
+        Suggester.Input in = gymStops("ул. Зорге, 68");
+        assertEquals(2, Suggester.suggest(in).size());
+        assertEquals(2, Suggester.menu(in).size());
+    }
+
+    @Test
+    public void parkingAreasWithoutAddressesStillGiveOneGym() {
+        assertEquals(1, Suggester.suggest(gymStops(null)).size());
+    }
+
+    @Test
+    public void distantBranchesWithoutAddressesStaySeparate() {
+        assertEquals(2, Suggester.suggest(gymStops(null, SHOP)).size());
+    }
+
     // 2026-11-10 is a Tuesday.
     @Test
     public void everyTuesdayToTheGym() {
